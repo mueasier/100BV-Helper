@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>100BV 存档测试</title>
+<body><main></main>
+<script>
+// Simulate the game loading its own save once per document, independently of the helper.
+const key = 'laplace:100bv:v1';
+const legacy = 'laplace:100bvtubers:v1';
+const source = new URLSearchParams(location.search).has('source');
+const seed = {
+  v:1, level:source ? 8 : 2, cells:3, chests:1, acknowledgedLevel:2,
+  packsOpened:source ? 23 : 4, inventory:source ? {'basic:1':11, 'basic:5':2} : {'basic:1':6},
+  selected:'basic:1', pending:null, parked:{}, sound:true, effects:'auto', tilt:false,
+  collection:Array.from({length:source ? 3 : 1}, (_, i) =>
+    ({kind:'fake', id:i + 1, month:4, nameVariant:0, milestone:2})),
+  favorites:[], pity:{rClosed:false,srClosed:false,urClosed:false,urMisses:0},
+  drama:{medium:4,major:10,target:6}, market:{slot:77,offers:[],claimed:[],basicAt:123,goldClaims:0},
+  earned:{},metrics:{market:3},kinds:['basic:1'],lastOpenDay:20400,giftDay:-1,giftCount:0,
+};
+if (!localStorage.getItem(key) && !localStorage.getItem(legacy)) {
+  localStorage.setItem(source ? legacy : key, JSON.stringify(seed));
+}
+const game = JSON.parse(localStorage.getItem(key) ?? localStorage.getItem(legacy));
+function show(view) {
+  const main = document.querySelector('main');
+  const rows = Object.entries(game.inventory).map(([k,n]) =>
+    '<button data-pack-key="'+ k +'" aria-label="基础包 · 1 张卡 · ×'+ n +'">×'+ n +'</button>').join('');
+  const count = sessionStorage.getItem('fixture.mismatch') ? 0 : game.collection.length;
+  const body = view === '主页'
+    ? '<h2>我的卡包</h2>已拆 '+game.packsOpened+' 包'+rows+'<button data-forbidden>打开基础包</button>'
+    : '<h2>图鉴</h2><p>已集齐 '+count+' 张，最爱 0 张</p>';
+  main.innerHTML = '<section>'+body+'</section><nav aria-label="游戏导航"></nav>';
+  for (const name of ['主页','图鉴','市场']) {
+    const b = document.createElement('button');
+    b.textContent = name;
+    if (view === name) b.setAttribute('aria-current','page');
+    b.onclick = () => show(name);
+    main.querySelector('nav').append(b);
+  }
+}
+document.addEventListener('click', e => {
+  if (e.target.matches('[data-forbidden], [data-pack-key]')) sessionStorage.setItem('fixture.opened','yes');
+});
+show('主页');
+</script>
+<script>
+if (!new URLSearchParams(location.search).has('plain')) {
+  const helper = document.createElement('script');
+  helper.src = '/100bv-helper.user.js';
+  document.body.append(helper);
+}
+</script>

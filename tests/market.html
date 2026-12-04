@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>100BV 模拟市场</title>
+<body><main></main><pre id="outcome">测试中</pre>
+<script>
+'use strict';
+const state = {locked: false, view: '主页', opened: 4, basic: 6, taken: [], bonusReady: true,
+  held: false, clicks: 0, stock: {}, silentFailure: false, shelfClock: '09:15', pauseAfterClaim: false};
+const titles = ['叙事者网络包', '鹿角科技包', '灵犀互娱包', '稀有机娘包', '狄灵计划包', '伐木累包'];
+let forbidden = 0;
+let marketVisits = 0;
+let claimsAtVisit = [];
+const main = document.querySelector('main');
+function render() {
+  let page = '';
+  if (state.view === '主页') {
+    const counts = {'基础包': state.basic, ...state.stock};
+    const entries = Object.entries(counts).map(([name, n]) =>
+      '<button data-pack-key="' + name + '" aria-label="' + name + ' · 1 张卡 · ×' + n + '">×' + n + '</button>').join('');
+    page = '<section><div data-vt-shake><div data-opening="' + state.held + '"><button data-gl="ready" aria-label="打开基础包">打开基础包</button></div></div>' +
+      '<h2>我的卡包</h2><span>已拆 ' + state.opened + ' 包</span>' + entries + '</section>';
+  } else if (state.view === '市场') {
+    const rows = titles.map((name, i) => '<article data-shelf="normal" data-taken="' + Boolean(state.taken[i]) + '">' +
+      '<h3>' + name + '</h3><p>5 张卡</p><button data-index="' + i + '"' +
+      (state.taken[i] ? ' disabled>已领取' : '>领取') + '</button></article>').join('');
+    page = '<section><header><h2>市场</h2><span>货架更新倒计时 ' + state.shelfClock + '</span></header><div>' + rows +
+      '</div><div><button data-basic ' + (state.bonusReady ? '>领取五个基础包' : 'disabled>04:50 后可再领') +
+      '</button><button data-gold>领取黄金真实主播包</button></div></section>';
+  } else page = '<section><h2>图鉴</h2></section>';
+  const tabs = ['主页','图鉴','奖杯',...(state.locked ? [] : ['市场'])].map(x =>
+    '<button data-nav="' + x + '"' + (x === state.view ? ' aria-current="page"' : '') +
+    '>' + x + (x === '市场' ? '<span>7</span>' : '') + '</button>').join('');
+  main.innerHTML = page + '<nav aria-label="游戏导航">' + tabs + '</nav><button data-stray>领取</button>';
+}
+main.addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.nav) {
+    state.view = b.dataset.nav;
+    if (state.view === '市场') marketVisits++;
+    render();
+    return;
+  }
+  if (b.hasAttribute('data-index')) {
+    const i = Number(b.dataset.index);
+    state.clicks++;
+    claimsAtVisit.push(marketVisits);
+    if (state.silentFailure) return;
+    state.taken[i] = true;
+    state.stock[titles[i]] = (state.stock[titles[i]] || 0) + 1;
+    b.disabled = true;
+    b.textContent = '已领取';
+    b.closest('article').dataset.taken = 'true';
+    if (state.pauseAfterClaim) toggle.click();
+    return;
+  }
+  if (b.hasAttribute('data-basic')) {
+    state.clicks++;
+    claimsAtVisit.push(marketVisits);
+    state.bonusReady = false;
+    state.basic += 5;
+    b.disabled = true;
+    b.textContent = '05:00 后可再领';
+    return;
+  }
+  forbidden++;
+  if (b.hasAttribute('data-gl')) state.opened++;
+});
+render();
+</script>
+<script src="/100bv-helper.user.js"></script>
+<script>
+const delay = ms => new Promise(r => setTimeout(r, ms));
+const ui = document.getElementById('bv-market-helper').shadowRoot;
+const toggle = ui.querySelector('button');
+const status = ui.querySelector('[role="status"]');
+const result = ui.querySelector('[data-result]');
+const tests = [];
+async function until(predicate, hint, timeout = 9000) {
+  const end = Date.now() + timeout;
+  while (!predicate()) {
+    if (Date.now() >= end) throw new Error(hint + ' / ' + status.textContent + ' / ' + result.textContent);
+    await delay(40);
+  }
+}
+function assert(value, message) { if (!value) throw new Error(message); }
+function wake() {
+  window.dispatchEvent(new Event('pageshow'));
+  document.dispatchEvent(new Event('visibilitychange'));
+}
+async function verify() {
+  state.locked = true;
+  render();
+  toggle.click();
+  await until(() => status.textContent.includes('手动开包升至 2 级'), '解锁提示缺失');
+  assert(toggle.textContent === '开始' && !state.clicks, '未解锁仍执行领取');
+  tests.push('未解锁提示');
+
+  state.locked = false;
+  state.held = true;
+  render();
+  toggle.click();
+  await until(() => status.textContent.includes('等待游戏操作结束'), '未等待开包');
+  assert(marketVisits === 0, '打断手动开包');
+  state.held = false;
+  state.taken[2] = true; // A previously claimed offer must be skipped.
+  render();
+  wake();
+  await until(() => status.textContent.includes('下次检查'), '首轮未完成');
+  assert(state.clicks === 6 && state.basic === 11 && Object.keys(state.stock).length === 5, '首轮数量错误');
+  assert(marketVisits === 1 && new Set(claimsAtVisit).size === 1 && result.textContent.includes('基础包 ×5'), '同时到期未合并或未验收');
+  tests.push('手动开包保护','部分货架与同时到期','库存验收');
+
+  toggle.click();
+  state.view = '图鉴';
+  state.taken = [];
+  state.bonusReady = true;
+  render();
+  wake();
+  await delay(150);
+  assert(state.view === '图鉴' && state.clicks === 6, '暂停被唤醒');
+  tests.push('暂停后回到前台');
+  toggle.click();
+  await until(() => status.textContent.includes('下次检查'), '图鉴领取未完成');
+  assert(state.basic === 16 && state.clicks === 13, '图鉴切换或全货架数量错误');
+  tests.push('图鉴自动切换');
+
+  state.taken = [true,true,true,true,true,false];
+  state.view = '图鉴';
+  render();
+  wake();
+  wake();
+  await until(() => state.clicks === 14 && status.textContent.includes('下次检查'), '恢复未领取当前货架');
+  await delay(200);
+  assert(state.clicks === 14, '返回前台重复领取');
+  tests.push('后台跨轮恢复与重复唤醒');
+
+  state.taken[0] = false;
+  state.silentFailure = true;
+  render();
+  wake();
+  await until(() => toggle.textContent === '开始' && result.textContent.includes('库存变化与本轮不符'), '未暂停异常领取');
+  assert(state.clicks === 15, '结果不明时重复点击');
+  tests.push('结果不明时核对并暂停');
+
+  state.silentFailure = false;
+  state.taken.fill(true);
+  state.shelfClock = '00:01';
+  state.view = '市场';
+  render();
+  toggle.click();
+  await until(() => status.textContent.includes('下次检查'), '未安排倒计时');
+  state.taken[0] = false;
+  state.taken[1] = false;
+  state.pauseAfterClaim = true;
+  render();
+  await until(() => state.clicks === 16 && toggle.textContent === '开始', '倒计时没有唤醒或未暂停');
+  wake();
+  await delay(150);
+  assert(state.clicks === 16, '中途暂停后继续点击');
+  state.pauseAfterClaim = false;
+  toggle.click();
+  await until(() => state.clicks === 17 && status.textContent.includes('下次检查'), '未核对中断的领取并继续');
+  assert(forbidden === 0 && state.opened === 4, '触发非领取按钮');
+  tests.push('按货架倒计时唤醒','领取中途暂停及恢复','开包及其他控件零点击');
+}
+verify().then(() => {
+  document.querySelector('#outcome').textContent = 'PASS ' + tests.join('、');
+}).catch(err => { document.querySelector('#outcome').textContent = 'FAIL ' + err.message; });
+</script>
