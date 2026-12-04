@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         100BV 市场领包助手
 // @namespace    100bv-helper
-// @version      1.1.1
+// @version      1.1.2
 // @downloadURL  https://raw.githubusercontent.com/mueasier/100BV-Helper/main/100bv-helper.user.js
 // @description  自动领取市场免费卡包，在浏览器之间备份、迁移和核对游戏存档。
 // @match        https://laplace.live/100bv*
@@ -38,17 +38,26 @@
       :host{position:fixed;right:max(8px,env(safe-area-inset-right));bottom:max(5.2rem,calc(env(safe-area-inset-bottom) + 4.6rem));z-index:49;font:14px/1.45 system-ui,sans-serif;color:#242132}
       section{max-width:min(18rem,75vw);background:#faf9ff;border:1px solid #bcb5cd;border-radius:12px;padding:8px 10px;box-shadow:0 2px 10px #20172e25}
       header{display:flex;align-items:center;justify-content:space-between;gap:12px}button{font:inherit;min-height:36px;background:#44396a;color:white;border:0;border-radius:7px;padding:0 12px;cursor:pointer}
+      [data-expand]{width:44px;height:44px;padding:0;border-radius:50%;box-shadow:0 2px 8px #20172e33}
+      [data-minimize]{background:transparent;color:#44396a;padding:0 4px}
+      [data-notice]{position:absolute;bottom:100%;right:0;width:max-content;max-width:min(18rem,75vw);margin:0 0 6px;padding:6px 8px;border-radius:8px;background:#faf9ff;box-shadow:0 2px 8px #20172e33;pointer-events:none}
       p{margin:4px 0 0;font-size:12px;overflow-wrap:anywhere}p:empty{display:none}
       details{margin-top:5px}summary{cursor:pointer}details button{margin:4px 3px 0 0;font-size:12px}input{display:block;max-width:100%;margin-top:4px}label{display:block;margin-top:6px}button:disabled{opacity:.55}
     </style>
-    <section aria-label="市场领包助手"><header><strong>市场领包</strong><button type="button">开始</button></header>
+    <section id="helper-panel" aria-label="市场领包助手" hidden><header><strong>市场领包</strong><button type="button" data-toggle>开始</button><button type="button" data-minimize>收起</button></header>
     <p role="status">已暂停</p><p data-result></p>
     <details><summary>存档迁移</summary>
       <button type="button" data-export>导出当前存档</button><button type="button" data-backup>下载上次目标备份</button>
       <label>选择要导入的 JSON<input type="file" accept=".json,application/json"></label>
       <p data-transfer role="status"></p><a data-download hidden>另存 JSON 文件</a><button type="button" data-import hidden>备份并导入</button>
-    </details></section>`;
-  const toggle = panel.querySelector('button');
+    </details></section>
+    <button type="button" data-expand aria-label="展开已暂停的市场领包助手" title="展开已暂停的市场领包助手" aria-controls="helper-panel" aria-expanded="false">领包</button>
+    <p data-notice role="status" hidden></p>`;
+  const controls = panel.querySelector('#helper-panel');
+  const toggle = panel.querySelector('[data-toggle]');
+  const expand = panel.querySelector('[data-expand]');
+  const minimize = panel.querySelector('[data-minimize]');
+  const notice = panel.querySelector('[data-notice]');
   const status = panel.querySelector('[role=status]');
   const result = panel.querySelector('[data-result]');
   let saved = {};
@@ -56,12 +65,26 @@
   let running = false;
   let generation = 0;
   let timer;
+  let noticeTimer;
   let activeGeneration = null;
   let pressing = false;
   let quietUntil = 0;
   let pending = saved.pending || null;
   let lastResult = typeof saved.result === 'string' ? saved.result : '';
   result.textContent = lastResult;
+
+  function setMinimized(compact) {
+    clearTimeout(noticeTimer);
+    notice.hidden = true;
+    const moveFocus = panel.activeElement && (compact || panel.activeElement === expand);
+    controls.hidden = compact;
+    expand.hidden = !compact;
+    expand.setAttribute('aria-expanded', String(!compact));
+    minimize.hidden = running;
+    if (moveFocus) (compact ? expand : toggle).focus({preventScroll: true});
+  }
+  expand.addEventListener('click', () => setMinimized(false));
+  minimize.addEventListener('click', () => setMinimized(true));
 
   function persist() {
     try { sessionStorage.setItem(storageKey, JSON.stringify({running, pending, result: lastResult})); }
@@ -72,12 +95,18 @@
     result.textContent = lastResult;
     persist();
   }
-  function stop(message) {
+  function stop(message, {keepOpen = false} = {}) {
     running = false;
     generation++;
     clearTimeout(timer);
     toggle.textContent = '开始';
     status.textContent = message;
+    setMinimized(!keepOpen);
+    if (!keepOpen && message !== '已暂停' && onGamePage()) {
+      notice.hidden = false;
+      notice.textContent = message;
+      noticeTimer = setTimeout(() => { notice.hidden = true; }, 6000);
+    }
     persist();
   }
 
@@ -290,6 +319,7 @@
   }
   function start() {
     running = true;
+    setMinimized(false);
     generation++;
     toggle.textContent = '暂停';
     status.textContent = '检查市场中';
@@ -404,7 +434,7 @@
     applyFile.hidden = true;
     const file = fileInput.files[0];
     if (!file) return;
-    stop('迁移期间已暂停');
+    stop('迁移期间已暂停', {keepOpen: true});
     try {
       const raw = await file.text();
       if (file !== fileInput.files[0]) return;
@@ -424,7 +454,7 @@
     if (!preview || applyFile.disabled) return;
     const {raw, previous, incoming} = preview;
     applyFile.disabled = fileInput.disabled = toggle.disabled = true;
-    stop('迁移期间已暂停');
+    stop('迁移期间已暂停', {keepOpen: true});
     try {
       const expected = await fingerprint(incoming);
       async function commit() {
@@ -472,7 +502,7 @@
   async function verifyImport(expected) {
     migration.open = true;
     toggle.disabled = fileInput.disabled = true;
-    stop('导入后核对中');
+    stop('导入后核对中', {keepOpen: true});
     try {
       const save = parseSave(gameSave());
       if (await fingerprint(save) !== expected) throw new Error('刷新后库存、图鉴内容或已拆数与文件不一致。');

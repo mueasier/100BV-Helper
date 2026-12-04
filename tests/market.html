@@ -74,7 +74,9 @@ render();
 <script>
 const delay = ms => new Promise(r => setTimeout(r, ms));
 const ui = document.getElementById('bv-market-helper').shadowRoot;
-const toggle = ui.querySelector('button');
+const toggle = ui.querySelector('[data-toggle]');
+const expand = ui.querySelector('[data-expand]');
+const minimize = ui.querySelector('[data-minimize]');
 const status = ui.querySelector('[role="status"]');
 const result = ui.querySelector('[data-result]');
 const tests = [];
@@ -91,11 +93,26 @@ function wake() {
   document.dispatchEvent(new Event('visibilitychange'));
 }
 async function verify() {
+  function checkCompact() {
+    const box = ui.host.getBoundingClientRect();
+    assert(expand.getClientRects().length && !toggle.getClientRects().length, '暂停时面板仍占用空间');
+    assert(box.width === 44 && box.height === 44 && box.bottom <= innerHeight - 72, '最小化入口尺寸或底部间距错误');
+  }
+  checkCompact();
+  expand.click();
+  assert(toggle.getClientRects().length && !expand.getClientRects().length && toggle.textContent === '开始', '展开时意外启动');
+  minimize.click();
+  checkCompact();
+  expand.click();
   state.locked = true;
   render();
   toggle.click();
   await until(() => status.textContent.includes('手动开包升至 2 级'), '解锁提示缺失');
   assert(toggle.textContent === '开始' && !state.clicks, '未解锁仍执行领取');
+  checkCompact();
+  const notice = ui.querySelector('[data-notice]');
+  assert(notice.getClientRects().length && notice.textContent === status.textContent, '未解锁提示不可见');
+  expand.click();
   tests.push('未解锁提示');
 
   state.locked = false;
@@ -121,6 +138,10 @@ async function verify() {
   render();
   wake();
   await delay(150);
+  checkCompact();
+  expand.click();
+  assert(status.textContent === '已暂停', '展开后没有保持暂停');
+  tests.push('暂停自动收起与手动展开');
   assert(state.view === '图鉴' && state.clicks === 6, '暂停被唤醒');
   tests.push('暂停后回到前台');
   toggle.click();
@@ -145,6 +166,8 @@ async function verify() {
   await until(() => toggle.textContent === '开始' && result.textContent.includes('库存变化与本轮不符'), '未暂停异常领取');
   assert(state.clicks === 15, '结果不明时重复点击');
   tests.push('结果不明时核对并暂停');
+  checkCompact();
+  expand.click();
 
   state.silentFailure = false;
   state.taken.fill(true);
@@ -162,6 +185,7 @@ async function verify() {
   await delay(150);
   assert(state.clicks === 16, '中途暂停后继续点击');
   state.pauseAfterClaim = false;
+  expand.click();
   toggle.click();
   await until(() => state.clicks === 17 && status.textContent.includes('下次检查'), '未核对中断的领取并继续');
   assert(forbidden === 0 && state.opened === 4, '触发非领取按钮');
