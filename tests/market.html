@@ -14,9 +14,12 @@ function render() {
   let page = '';
   if (state.view === '主页') {
     const counts = {'基础包': state.basic, ...state.stock};
-    const entries = Object.entries(counts).map(([name, n]) =>
+    const entries = Object.entries(counts).filter(([, n]) => n > 0).map(([name, n]) =>
       '<button data-pack-key="' + name + '" aria-label="' + name + ' · 1 张卡 · ×' + n + '">×' + n + '</button>').join('');
-    page = '<section><div data-vt-shake><div data-opening="' + state.held + '"><button data-gl="ready" aria-label="打开基础包">打开基础包</button></div></div>' +
+    const stage = entries || state.held
+      ? '<div data-opening="' + state.held + '"><button data-gl="ready" aria-label="打开基础包">打开基础包</button></div>'
+      : '<div><p>卡包拆完了。</p><button>去市场领包</button></div>';
+    page = '<section><div data-vt-shake>' + stage + '</div>' +
       '<h2>我的卡包</h2><span>已拆 ' + state.opened + ' 包</span>' + entries + '</section>';
   } else if (state.view === '市场') {
     const rows = titles.map((name, i) => '<article data-shelf="normal" data-taken="' + Boolean(state.taken[i]) + '">' +
@@ -102,13 +105,14 @@ async function verify() {
   await until(() => status.textContent.includes('等待游戏操作结束'), '未等待开包');
   assert(marketVisits === 0, '打断手动开包');
   state.held = false;
+  state.basic = 0;
   state.taken[2] = true; // A previously claimed offer must be skipped.
   render();
   wake();
   await until(() => status.textContent.includes('下次检查'), '首轮未完成');
-  assert(state.clicks === 6 && state.basic === 11 && Object.keys(state.stock).length === 5, '首轮数量错误');
+  assert(state.clicks === 6 && state.basic === 5 && Object.keys(state.stock).length === 5, '空库存首轮数量错误');
   assert(marketVisits === 1 && new Set(claimsAtVisit).size === 1 && result.textContent.includes('基础包 ×5'), '同时到期未合并或未验收');
-  tests.push('手动开包保护','部分货架与同时到期','库存验收');
+  tests.push('手动开包保护','空库存主页进入市场','部分货架与同时到期','库存验收');
 
   toggle.click();
   state.view = '图鉴';
@@ -121,7 +125,7 @@ async function verify() {
   tests.push('暂停后回到前台');
   toggle.click();
   await until(() => status.textContent.includes('下次检查'), '图鉴领取未完成');
-  assert(state.basic === 16 && state.clicks === 13, '图鉴切换或全货架数量错误');
+  assert(state.basic === 10 && state.clicks === 13, '图鉴切换或全货架数量错误');
   tests.push('图鉴自动切换');
 
   state.taken = [true,true,true,true,true,false];

@@ -1,7 +1,8 @@
 // ==UserScript==
 // @name         100BV 市场领包助手
 // @namespace    100bv-helper
-// @version      1.1.0
+// @version      1.1.1
+// @downloadURL  https://raw.githubusercontent.com/mueasier/100BV-Helper/main/100bv-helper.user.js
 // @description  自动领取市场免费卡包，在浏览器之间备份、迁移和核对游戏存档。
 // @match        https://laplace.live/100bv*
 // @run-at       document-idle
@@ -124,7 +125,10 @@
     const stage = nav.main.querySelector('[data-vt-shake]');
     if (!shown(stage)) return false;
     if (usable(stage.querySelector('[data-opening="false"] button[data-gl][aria-label^="打开"]'))) return true;
-    return /没有卡包|暂无卡包|没有可拆|卡包已用完/.test(stage.textContent) && !stage.querySelector('[data-opening]');
+    if (stage.querySelector('[data-opening]')) return false;
+    if (/没有卡包|暂无卡包|没有可拆|卡包已用完/.test(stage.textContent)) return true;
+    return stage.textContent.includes('卡包拆完了') && [...stage.querySelectorAll('button')].some(
+      b => usable(b) && label(b) === '去市场领包');
   }
   function countdown(value) {
     const match = value.match(/(\d{1,2}):([0-5]\d)/);
