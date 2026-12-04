@@ -35,6 +35,7 @@ async function launch(bin, name, suffix) {
   const profile = path.join(root,name);
   await mkdir(profile);
   const child = spawn(bin, ['--headless','--disable-gpu','--disable-background-networking',
+    ...(name === 'edge' ? ['--edge-skip-compat-layer-relaunch'] : []),
     '--no-first-run','--disable-extensions','--no-default-browser-check','--remote-debugging-port=0',
     '--remote-debugging-address=127.0.0.1','--user-data-dir='+profile,base+'/100bv'+suffix],
     {windowsHide:true,stdio:'ignore'});
@@ -94,9 +95,9 @@ async function importFile(tab,file) {
   await tab.evaluate('window.testBeforeReload=true');
   await tab.click('[data-import]');
 }
-async function waitReport(tab, text) {
+async function waitReport(tab, text, selector='[data-result]') {
   return until(async () => {
-    try { return await tab.evaluate('!window.testBeforeReload && ' + tab.item('[data-result]')+'?.textContent.includes('+JSON.stringify(text)+')'); }
+    try { return await tab.evaluate('!window.testBeforeReload && ' + tab.item(selector)+'?.textContent.includes('+JSON.stringify(text)+')'); }
     catch (err) { if (!/context|navigat/i.test(err.message)) throw err; }
   }, text);
 }
@@ -105,6 +106,13 @@ try {
   const edge = await launch(process.env.EDGE_BIN || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe','edge','');
   const src = await chrome.evaluate(readGame), dst = await edge.evaluate(readGame);
   assert.notEqual(src,dst);
+  await chrome.click('[data-expand]');
+  await chrome.click('[data-toggle]');
+  await chrome.evaluate('window.testBeforeReload=true');
+  await chrome.send('Page.reload');
+  await waitReport(chrome,'暂停','[data-toggle]');
+  await chrome.click('[data-toggle]');
+  console.log('PASS 运行中的标签页刷新后恢复自动领取');
   await chrome.click('[data-export]');
   const incoming = await downloaded('100bv-save');
   assert.equal(await readFile(incoming,'utf8'),src);

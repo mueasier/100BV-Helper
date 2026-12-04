@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         100BV 市场领包助手
 // @namespace    100bv-helper
-// @version      1.1.2
+// @version      1.3.1
 // @downloadURL  https://raw.githubusercontent.com/mueasier/100BV-Helper/main/100bv-helper.user.js
 // @description  自动领取市场免费卡包，在浏览器之间备份、迁移和核对游戏存档。
 // @match        https://laplace.live/100bv*
@@ -153,7 +153,8 @@
     if (nav.main.querySelector('[data-opening="true"]')) return false;
     const stage = nav.main.querySelector('[data-vt-shake]');
     if (!shown(stage)) return false;
-    if (usable(stage.querySelector('[data-opening="false"] button[data-gl][aria-label^="打开"]'))) return true;
+    const openButton = stage.querySelector('[data-opening="false"] button[aria-label^="打开"]');
+    if (usable(openButton) && (openButton.hasAttribute('data-gl') || label(openButton).endsWith('包'))) return true;
     if (stage.querySelector('[data-opening]')) return false;
     if (/没有卡包|暂无卡包|没有可拆|卡包已用完/.test(stage.textContent)) return true;
     return stage.textContent.includes('卡包拆完了') && [...stage.querySelectorAll('button')].some(
@@ -166,8 +167,38 @@
   function shelfRows(section) {
     return [...section.querySelectorAll('article[data-shelf][data-taken]')].filter(shown);
   }
-  function basicButtons(section) {
-    return [...section.querySelectorAll('button')].filter(b => !b.closest('article') && shown(b));
+  function rewardCard(section, type, title) {
+    const card = section.querySelector('article[data-shelf="' + type + '"][data-ready]:not([data-taken])');
+    if (!shown(card) || !title.test(normalize(card.querySelector('h3')?.textContent))) return null;
+    const button = card.querySelector('button');
+    if (!shown(button) || button.closest('article') !== card || label(button) !== '领取') return null;
+    return {ready: card.dataset.ready, button, description: normalize(card.querySelector('p')?.textContent)};
+  }
+  function basicPack(section) {
+    const basic = rewardCard(section, 'basic', /^基础包\s*×\s*5$/);
+    const cooling = /^\d{1,2}:[0-5]\d\s*后可再领$/;
+    if (basic) {
+      if (basic.ready === 'true' && usable(basic.button)) return {button: basic.button};
+      return basic.ready === 'false' && basic.button.disabled && cooling.test(basic.description)
+        ? {delay: countdown(basic.description)} : null;
+    }
+    // Older markets placed the five-pack control outside the offer cards.
+    for (const button of section.querySelectorAll('button')) {
+      if (button.closest('article') || !shown(button)) continue;
+      const name = label(button);
+      if (name === '领取五个基础包' && usable(button)) return {button};
+      if (button.disabled && cooling.test(name)) return {delay: countdown(name)};
+    }
+    return null;
+  }
+  function goldReward(section) {
+    const gold = rewardCard(section, 'gold', /^黄金真实主播包$/);
+    const match = gold?.description.match(/^等级\s*([1-9]\d*0)\s*(奖励|解锁)$/);
+    if (!match) return null;
+    const level = Number(match[1]);
+    if (gold.ready === 'true' && match[2] === '奖励' && usable(gold.button)) return {level, button: gold.button};
+    if (gold.ready === 'false' && match[2] === '解锁' && gold.button.disabled) return {level};
+    return null;
   }
   function nextOffer(section) {
     for (const row of shelfRows(section)) {
@@ -175,13 +206,14 @@
       const button = [...row.querySelectorAll('button')].find(b => usable(b) && label(b) === '领取');
       if (name && row.dataset.taken === 'false' && button) return {name, amount: 1, button, row};
     }
-    const button = basicButtons(section).find(b => usable(b) && label(b) === '领取五个基础包');
-    return button ? {name: '基础包', amount: 5, button} : null;
+    const button = basicPack(section)?.button;
+    if (button) return {name: '基础包', amount: 5, button};
+    const gold = goldReward(section);
+    return gold?.button ? {name: '黄金真实主播包', amount: 1, button: gold.button, goldLevel: gold.level} : null;
   }
   function nextDelay(section) {
     const shelf = countdown(section.querySelector('header')?.textContent || '');
-    const basic = basicButtons(section).find(b => b.disabled && /^\d+:\d{2}\s*后可再领$/.test(label(b)));
-    return 1000 + Math.min(shelf ?? 15_000, shelfPeriod, basic ? countdown(label(basic)) : 15_000, basicPeriod);
+    return 1000 + Math.min(shelf ?? 15_000, shelfPeriod, basicPack(section)?.delay ?? 15_000, basicPeriod);
   }
 
   // The journal is written before each claim. A reload or pause reconciles it
@@ -269,14 +301,15 @@
       pending.expected[offer.name] = (pending.expected[offer.name] || 0) + offer.amount;
       persist();
       status.textContent = '正在领取' + offer.name;
-      // Only these two exact, market-scoped button matches can reach this click.
+      // Each click has a market-specific completion signal before the next offer.
       offer.button.click();
       attempts++;
       await waitFor(() => {
         const current = marketSection(guard(token));
         if (!current) throw blocked;
         if (offer.row) return !current.contains(offer.row) || offer.row.dataset.taken === 'true';
-        return basicButtons(current).some(b => b.disabled && /后可再领$/.test(label(b)));
+        if (offer.goldLevel) return goldReward(current)?.level === offer.goldLevel + 10;
+        return basicPack(current)?.delay != null;
       }, token, '领取结果待核对');
       // A replaced shelf is ambiguous. Reconcile inventory before touching it.
       if (offer.row && !section.contains(offer.row)) break;

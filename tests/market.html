@@ -4,7 +4,8 @@
 <script>
 'use strict';
 const state = {locked: false, view: '主页', opened: 4, basic: 6, taken: [], bonusReady: true,
-  held: false, clicks: 0, stock: {}, silentFailure: false, shelfClock: '09:15', pauseAfterClaim: false};
+  held: false, clicks: 0, stock: {}, silentFailure: false, shelfClock: '09:15', pauseAfterClaim: false,
+  level: 9, goldClaims: 0, goldClicks: 0, legacyBasic: false};
 const titles = ['叙事者网络包', '鹿角科技包', '灵犀互娱包', '稀有机娘包', '狄灵计划包', '伐木累包'];
 let forbidden = 0;
 let marketVisits = 0;
@@ -17,7 +18,7 @@ function render() {
     const entries = Object.entries(counts).filter(([, n]) => n > 0).map(([name, n]) =>
       '<button data-pack-key="' + name + '" aria-label="' + name + ' · 1 张卡 · ×' + n + '">×' + n + '</button>').join('');
     const stage = entries || state.held
-      ? '<div data-opening="' + state.held + '"><button data-gl="ready" aria-label="打开基础包">打开基础包</button></div>'
+      ? '<div data-opening="' + state.held + '"><button aria-label="打开基础包">打开基础包</button></div>'
       : '<div><p>卡包拆完了。</p><button>去市场领包</button></div>';
     page = '<section><div data-vt-shake>' + stage + '</div>' +
       '<h2>我的卡包</h2><span>已拆 ' + state.opened + ' 包</span>' + entries + '</section>';
@@ -25,9 +26,16 @@ function render() {
     const rows = titles.map((name, i) => '<article data-shelf="normal" data-taken="' + Boolean(state.taken[i]) + '">' +
       '<h3>' + name + '</h3><p>5 张卡</p><button data-index="' + i + '"' +
       (state.taken[i] ? ' disabled>已领取' : '>领取') + '</button></article>').join('');
+    const goldLevel = (state.goldClaims + 1) * 10;
+    const goldReady = state.level >= goldLevel;
+    const gold = '<article data-shelf="gold" data-ready="' + goldReady + '"><h3>黄金真实主播包</h3><p>等级 ' +
+      goldLevel + (goldReady ? ' 奖励' : ' 解锁') + '</p><button data-gold ' + (goldReady ? '' : 'disabled') + '>领取</button></article>';
+    const basic = state.legacyBasic
+      ? '<button data-basic ' + (state.bonusReady ? '>领取五个基础包' : 'disabled>04:50 后可再领') + '</button>'
+      : '<article data-shelf="basic" data-ready="' + state.bonusReady + '"><h3><span>基础包</span><span>×5</span></h3><p>' +
+        (state.bonusReady ? '每五分钟可领一次' : '04:50 后可再领') + '</p><button data-basic ' + (state.bonusReady ? '' : 'disabled') + '>领取</button></article>';
     page = '<section><header><h2>市场</h2><span>货架更新倒计时 ' + state.shelfClock + '</span></header><div>' + rows +
-      '</div><div><button data-basic ' + (state.bonusReady ? '>领取五个基础包' : 'disabled>04:50 后可再领') +
-      '</button><button data-gold>领取黄金真实主播包</button></div></section>';
+      '</div>' + gold + basic + '<button data-stray>领取</button></section>';
   } else page = '<section><h2>图鉴</h2></section>';
   const tabs = ['主页','图鉴','奖杯',...(state.locked ? [] : ['市场'])].map(x =>
     '<button data-nav="' + x + '"' + (x === state.view ? ' aria-current="page"' : '') +
@@ -62,11 +70,23 @@ main.addEventListener('click', e => {
     state.bonusReady = false;
     state.basic += 5;
     b.disabled = true;
-    b.textContent = '05:00 后可再领';
+    if (state.legacyBasic) b.textContent = '05:00 后可再领';
+    else {
+      b.closest('article').dataset.ready = 'false';
+      b.closest('article').querySelector('p').textContent = '05:00 后可再领';
+    }
+    return;
+  }
+  if (b.hasAttribute('data-gold')) {
+    state.goldClicks++;
+    if (state.silentFailure || state.level < (state.goldClaims + 1) * 10) return;
+    state.goldClaims++;
+    state.stock['黄金真实主播包'] = (state.stock['黄金真实主播包'] || 0) + 1;
+    render();
     return;
   }
   forbidden++;
-  if (b.hasAttribute('data-gl')) state.opened++;
+  if (b.getAttribute('aria-label') === '打开基础包') state.opened++;
 });
 render();
 </script>
@@ -135,6 +155,7 @@ async function verify() {
   state.view = '图鉴';
   state.taken = [];
   state.bonusReady = true;
+  state.legacyBasic = true;
   render();
   wake();
   await delay(150);
@@ -190,6 +211,24 @@ async function verify() {
   await until(() => state.clicks === 17 && status.textContent.includes('下次检查'), '未核对中断的领取并继续');
   assert(forbidden === 0 && state.opened === 4, '触发非领取按钮');
   tests.push('按货架倒计时唤醒','领取中途暂停及恢复','开包及其他控件零点击');
+  assert(state.goldClicks === 0, '低于 10 级领取了黄金奖励');
+  state.level = 30;
+  state.bonusReady = true;
+  state.legacyBasic = false;
+  render();
+  wake();
+  await until(() => result.textContent.includes('黄金真实主播包 ×3'), '未按十级档位依次补领');
+  assert(state.goldClicks === 3 && state.goldClaims === 3 && result.textContent.includes('基础包 ×5'), '两种底部奖励入库错误');
+  wake();
+  await delay(250);
+  assert(state.goldClicks === 3 && forbidden === 0, '重复领取或点击其他领取按钮');
+  state.level = 40;
+  state.silentFailure = true;
+  render();
+  wake();
+  await until(() => toggle.textContent === '开始' && result.textContent.includes('库存变化与本轮不符'), '黄金档位未变化时未暂停');
+  assert(state.goldClicks === 4 && state.goldClaims === 3, '重复点击未确认的黄金奖励');
+  tests.push('真实基础包卡片与旧版按钮','十级黄金奖励补领及库存核对','黄金档位不变时停止重试');
 }
 verify().then(() => {
   document.querySelector('#outcome').textContent = 'PASS ' + tests.join('、');
